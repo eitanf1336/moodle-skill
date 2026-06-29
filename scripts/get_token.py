@@ -1,25 +1,19 @@
 #!/usr/bin/env python3
-"""Fetch and store a Moodle web-service token the easy way.
+"""Get a Moodle web-service token and save it to config.ini.
 
-Two methods, picked automatically (or forced with --method):
+Default: you type your Moodle username + password, this sends them to
+<domain>/login/token.php, gets the token back, verifies it, and writes
+config.ini. That's it. (Confirmed working on the Technion Moodle.)
 
-  login  Send your username + password to <domain>/login/token.php and get the
-         token back in one step. Only works on sites that allow plain Moodle
-         login (i.e. NOT pure SSO / SAML / CAS).
-
-  paste  Open one launch link, log in in your browser, then paste whatever the
-         browser redirects you to (a moodlemobile://token=... URL, the raw
-         token= value, or an already-decoded token). Works everywhere,
-         including SSO sites like the Technion Moodle.
-
-Either way the token is normalised and written into config.ini, then verified
-against the Moodle API so you know it actually works.
+If your site refuses password login (some pure-SSO setups do), use
+--method paste: it prints a browser link, you copy the token it shows you,
+and paste it here.
 
 Examples:
-    python3 scripts/get_token.py              # interactive, auto-pick method
-    python3 scripts/get_token.py --method paste
-    python3 scripts/get_token.py --method login --username you@campus
-    python3 scripts/get_token.py --token 'moodlemobile://token= abc...'  # non-interactive
+    python3 scripts/get_token.py                       # ask username + password
+    python3 scripts/get_token.py --username you         # ask only for password
+    python3 scripts/get_token.py --method paste         # browser/copy-paste path
+    python3 scripts/get_token.py --token 'PASTED_TOKEN' # save a token you already have
 """
 
 from __future__ import annotations
@@ -28,6 +22,7 @@ import argparse
 import configparser
 import getpass
 import json
+import os
 import sys
 import urllib.parse
 from pathlib import Path
@@ -43,6 +38,15 @@ LAUNCH_PATH = (
     "/admin/tool/mobile/launch.php"
     "?service=moodle_mobile_app&passport=12345&urlscheme=moodlemobile"
 )
+MANAGE_TOKEN_PATH = "/user/managetoken.php"
+
+
+class InvalidLogin(Exception):
+    """Username/password was wrong — worth letting the user retry."""
+
+
+class LoginUnavailable(Exception):
+    """The site won't issue tokens from a password — use the paste method."""
 
 
 def read_domain(config_path: Path) -> str:
@@ -88,15 +92,20 @@ def fetch_token_via_login(domain: str, username: str, password: str) -> str:
     resp.raise_for_status()
     try:
         data = resp.json()
-    except json.JSONDecodeError as exc:  # SSO sites often return an HTML page
-        raise RuntimeError(
-            "login/token.php did not return JSON. This site probably uses SSO; "
-            "use --method paste instead."
+    except json.JSONDecodeError as exc:  # SSO sites may return an HTML page
+        raise LoginUnavailable(
+            "login/token.php did not return JSON — this site needs the "
+            "browser method (run with --method paste)."
         ) from exc
     if "token" in data:
         return data["token"]
-    error = data.get("error") or data.get("errorcode") or "unknown error"
-    raise RuntimeError(f"Moodle refused the login: {error}")
+    code = (data.get("errorcode") or "").lower()
+    message = data.get("error") or code or "unknown error"
+    if code == "invalidlogin":
+        raise InvalidLogin(message)
+    # Anything else (disabled web services, disabled password auth, etc.)
+    # means the password path can't work here.
+    raise LoginUnavailable(message)
 
 
 def verify_token(domain: str, token: str) -> dict:
@@ -130,78 +139,143 @@ def write_config(config_path: Path, domain: str, token: str) -> None:
         parser.write(handle)
 
 
+def prompt_password(prompt: str = "Moodle password: ") -> str:
+    """Read a password, echoing a '*' for each character typed.
+
+    Falls back to getpass (no echo) when stdin is not an interactive tty.
+    """
+    if not sys.stdin.isatty():
+        return getpass.getpass(prompt)
+    import termios
+    import tty
+
+    sys.stdout.write(prompt)
+    sys.stdout.flush()
+    fd = sys.stdin.fileno()
+    old_attrs = termios.tcgetattr(fd)
+    chars: list[bytes] = []
+    try:
+        tty.setraw(fd)
+        while True:
+            ch = os.read(fd, 1)  # fd-level read: no text buffering
+            if not ch or ch in (b"\r", b"\n"):
+                break
+            if ch == b"\x03":  # Ctrl-C
+                raise KeyboardInterrupt
+            if ch == b"\x04":  # Ctrl-D on empty line = EOF
+                if not chars:
+                    raise EOFError
+                continue
+            if ch in (b"\x7f", b"\b"):  # backspace / delete
+                if chars:
+                    chars.pop()
+                    sys.stdout.write("\b \b")
+                    sys.stdout.flush()
+                continue
+            if ch < b" ":  # ignore other control chars
+                continue
+            chars.append(ch)
+            sys.stdout.write("*")
+            sys.stdout.flush()
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
+        sys.stdout.write("\n")
+        sys.stdout.flush()
+    return "".join(chars)
+
+
 def method_login(domain: str, args: argparse.Namespace) -> str:
-    username = args.username or input("Moodle username: ").strip()
-    password = args.password or getpass.getpass("Moodle password (hidden): ")
-    return fetch_token_via_login(domain, username, password)
+    """Ask for username + password and get a token. Retries a wrong password."""
+    print("Enter your Moodle login (the same one you use on the website).\n")
+    for attempt in range(3):
+        username = args.username or input("Moodle username: ").strip()
+        password = args.password or prompt_password("Moodle password: ")
+        try:
+            return fetch_token_via_login(domain, username, password)
+        except InvalidLogin:
+            args.username = args.password = None  # re-ask both next time
+            left = 2 - attempt
+            if left:
+                print(f"Wrong username or password. Try again ({left} left).\n")
+            else:
+                print("Wrong username or password.")
+    raise RuntimeError("Could not log in after 3 tries.")
 
 
 def method_paste(domain: str, args: argparse.Namespace) -> str:
+    """Browser path: user logs in, copies the token, pastes it here."""
     if args.token:
         return normalise_token(args.token)
-    print("\n1. Open this link in your browser and log in if asked:\n")
-    print(f"   {site_root(domain)}{LAUNCH_PATH}\n")
-    print("2. Moodle redirects to a 'moodlemobile://token=...' address.")
-    print("   - If the browser asks to open an app, cancel it; the URL is in")
-    print("     the address bar (or right-click the link -> Copy).")
-    print("   - If you see a blank/blocked page, copy its URL from the bar.\n")
-    pasted = input("3. Paste the whole moodlemobile:// URL (or the token) here:\n   ").strip()
+    print("\nBrowser method:\n")
+    print("1. Open this page in your browser and log in normally:\n")
+    print(f"     {site_root(domain)}{MANAGE_TOKEN_PATH}\n")
+    print('2. Find the "Moodle mobile web service" row and copy its token')
+    print("   (a long string of letters and numbers).\n")
+    pasted = input("3. Paste the token here: ").strip()
     if not pasted:
         raise RuntimeError("Nothing pasted; aborting.")
     return normalise_token(pasted)
 
 
+def obtain_token(domain: str, args: argparse.Namespace) -> str:
+    if args.token:  # user already has a token/URL — just save it
+        return normalise_token(args.token)
+    if args.method == "paste":
+        return method_paste(domain, args)
+    # Default: username + password.
+    try:
+        return method_login(domain, args)
+    except LoginUnavailable as exc:
+        print(f"\nThis Moodle won't issue a token from a password ({exc}).")
+        print("Switching to the browser method instead.")
+        return method_paste(domain, args)
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Fetch and store a Moodle token.")
+    parser = argparse.ArgumentParser(
+        description="Get a Moodle web-service token and save it to config.ini."
+    )
     parser.add_argument("--config", type=Path, default=Path("config.ini"))
     parser.add_argument(
         "--method",
-        choices=["login", "paste", "auto"],
-        default="auto",
-        help="auto tries login first, then falls back to paste (default).",
+        choices=["login", "paste"],
+        default="login",
+        help="login = username/password (default). paste = browser/copy-paste.",
     )
-    parser.add_argument("--username", help="Moodle username (login method).")
-    parser.add_argument("--password", help="Moodle password (login method; insecure on CLI).")
-    parser.add_argument("--token", help="Pre-grabbed redirect URL or token (paste method).")
+    parser.add_argument("--username", help="Moodle username (skips the prompt).")
+    parser.add_argument("--password", help="Moodle password (insecure on CLI; skips prompt).")
+    parser.add_argument("--token", help="Save a token you already have, no prompts.")
     parser.add_argument("--no-verify", action="store_true", help="Skip the API check.")
     args = parser.parse_args(argv)
 
     domain = read_domain(args.config)
-    print(f"Moodle domain: {domain}")
+    print(f"Moodle: {domain}\n")
 
-    token: str | None = None
-    if args.token:  # explicit paste input short-circuits everything
-        token = normalise_token(args.token)
-    elif args.method == "login":
-        token = method_login(domain, args)
-    elif args.method == "paste":
-        token = method_paste(domain, args)
-    else:  # auto
-        try:
-            print("Trying one-step login (works only on non-SSO sites)...")
-            token = method_login(domain, args)
-        except (RuntimeError, requests.RequestException) as exc:
-            print(f"  -> login method unavailable: {exc}")
-            print("Falling back to the paste method.")
-            token = method_paste(domain, args)
+    try:
+        token = obtain_token(domain, args)
+    except (KeyboardInterrupt, EOFError):
+        print("\nCancelled.", file=sys.stderr)
+        return 1
+    except (RuntimeError, requests.RequestException) as exc:
+        print(f"\n{exc}", file=sys.stderr)
+        return 1
 
     if not token:
-        print("Could not obtain a token.", file=sys.stderr)
+        print("Could not get a token.", file=sys.stderr)
         return 1
 
     if not args.no_verify:
         try:
             info = verify_token(domain, token)
-            who = info.get("fullname", "?")
-            site = info.get("sitename", domain)
-            print(f"\nToken works. Logged in as {who} on {site}.")
+            print(f"\nWorks — logged in as {info.get('fullname', '?')} "
+                  f"on {info.get('sitename', domain)}.")
         except (RuntimeError, requests.RequestException) as exc:
-            print(f"\nToken did NOT verify: {exc}", file=sys.stderr)
-            print("Not writing config.ini. Double-check the pasted value.", file=sys.stderr)
+            print(f"\nThat token did not work: {exc}", file=sys.stderr)
+            print("config.ini was not changed.", file=sys.stderr)
             return 1
 
     write_config(args.config, domain, token)
-    print(f"Saved token to {args.config}. You're ready: python3 scripts/moodle_query.py courses")
+    print(f"Saved to {args.config}. Try it: moodle-skill courses")
     return 0
 
 

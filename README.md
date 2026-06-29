@@ -38,52 +38,38 @@ domain=moodle25.technion.ac.il
 
 ### Easy way (recommended)
 
-Run the helper and follow the prompts. It grabs the token, normalises it, and
-writes `config.ini` for you (then checks it against Moodle):
+Just run this and type your normal Moodle username and password:
 
 ```bash
-python3 scripts/get_token.py
+moodle-skill login
 ```
 
-If you put `bin/` on your `PATH` (e.g. symlink `bin/moodle-skill` into
-`~/.local/bin`), you can do this from anywhere instead:
+(or `python3 scripts/get_token.py` if `bin/` isn't on your `PATH`).
+
+It sends them to Moodle, gets your token, checks it, and writes `config.ini`
+for you. The password is hidden as you type (shown as `*`). Nothing else to do
+— then run `moodle-skill courses`.
+
+This is confirmed working on the Technion Moodle (`moodle25.technion.ac.il`).
+
+### If your site refuses password login
+
+Some pure-SSO sites won't hand out a token from a password. In that case the
+tool switches to a browser step automatically, or you can force it:
 
 ```bash
-moodle-skill login        # set up / refresh the token
-moodle-skill courses      # then use any read-only command
+moodle-skill login --method paste
 ```
 
-It first tries a one-step username/password login; on SSO sites (like the
-Technion Moodle) that won't work, so it automatically falls back to asking you
-to open one link and paste the redirect. You can force a method with
-`--method login` or `--method paste`, or pass what you copied directly:
+It tells you to open `https://<your-moodle>/user/managetoken.php`, log in
+normally in the browser, copy the "Moodle mobile web service" token shown
+there, and paste it back. (Don't use the old `moodlemobile://...` app link —
+a browser can't open it.)
+
+### Already have a token?
 
 ```bash
-python3 scripts/get_token.py --token 'moodlemobile://token=...'
-```
-
-The script accepts the full `moodlemobile://token=...` URL, the bare `token=`
-value, or an already-decoded token — it figures out the rest.
-
-### Manual way
-
-1. Open this link in your browser:
-
-```text
-https://moodle25.technion.ac.il/admin/tool/mobile/launch.php?service=moodle_mobile_app&passport=12345&urlscheme=moodlemobile
-```
-
-2. Log in to Moodle if it asks.
-3. Moodle redirects you to a new page.
-4. Copy the long value after `token=` in the redirected URL.
-5. Paste it into `config.ini`.
-
-Example:
-
-```ini
-[moodle]
-token=PASTE_YOUR_TOKEN_HERE
-domain=moodle25.technion.ac.il
+moodle-skill login --token 'PASTE_YOUR_TOKEN_HERE'
 ```
 
 ## Try It
