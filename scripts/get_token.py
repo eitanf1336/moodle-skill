@@ -304,12 +304,30 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-verify", action="store_true", help="Skip the API check.")
     parser.add_argument("--check", action="store_true",
                         help="Only report whether the saved token works; don't log in.")
+    parser.add_argument("--force", action="store_true",
+                        help="Log in again even if the saved token still works.")
     args = parser.parse_args(argv)
 
     domain = read_domain(args.config)
 
     if args.check:
         return check_connection(args.config, domain)
+
+    # Don't make the user log in if the saved token already works.
+    if not args.token and not args.force:
+        from moodle_cli import load_config
+
+        existing = load_config(args.config).token
+        if existing:
+            try:
+                info = verify_token(domain, existing)
+                print(f"Already connected as {info.get('fullname', '?')} on "
+                      f"{info.get('sitename', domain)}.")
+                print("Your saved token still works — no need to log in. "
+                      "Use 'moodle-skill login --force' to get a new one.")
+                return 0
+            except (RuntimeError, requests.RequestException):
+                pass  # no/expired token: fall through and log in
 
     print(f"Moodle: {domain}\n")
 
