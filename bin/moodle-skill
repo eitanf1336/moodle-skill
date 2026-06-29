@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Convenience launcher for the Moodle context skill.
+#
+#   moodle-skill login            Set up / refresh your Moodle token (config.ini)
+#   moodle-skill courses          List your courses
+#   moodle-skill assignments      Show assignment deadlines
+#   moodle-skill <anything else>   -> forwarded to scripts/moodle_query.py
+#
+# Override the skill location with MOODLE_SKILL_DIR if you keep it elsewhere.
+set -euo pipefail
+
+resolve_skill_dir() {
+    if [[ -n "${MOODLE_SKILL_DIR:-}" ]]; then
+        printf '%s\n' "$MOODLE_SKILL_DIR"
+        return
+    fi
+    # Follow this script through any symlink, then take its parent's parent
+    # (…/<skill>/bin/moodle-skill -> …/<skill>).
+    local src="${BASH_SOURCE[0]}"
+    while [[ -L "$src" ]]; do
+        local dir
+        dir="$(cd -P "$(dirname "$src")" && pwd)"
+        src="$(readlink "$src")"
+        [[ "$src" != /* ]] && src="$dir/$src"
+    done
+    cd -P "$(dirname "$src")/.." && pwd
+}
+
+SKILL_DIR="$(resolve_skill_dir)"
+if [[ ! -f "$SKILL_DIR/scripts/moodle_query.py" ]]; then
+    echo "moodle-skill: can't find the skill at '$SKILL_DIR'." >&2
+    echo "Set MOODLE_SKILL_DIR to the moodle-skill checkout." >&2
+    exit 1
+fi
+cd "$SKILL_DIR"   # so config.ini and the scripts resolve regardless of cwd
+
+cmd="${1:-}"
+case "$cmd" in
+    login)
+        shift
+        exec python3 scripts/get_token.py "$@"
+        ;;
+    ""|-h|--help|help)
+        cat <<'USAGE'
+moodle-skill — talk to Moodle from the command line
+
+  moodle-skill login            Get/refresh your Moodle token (writes config.ini)
+  moodle-skill courses          List your courses (+ their IDs)
+  moodle-skill assignments      Show assignment deadlines
+  moodle-skill init             Verify the connection
+  moodle-skill <command> ...    Any other scripts/moodle_query.py command
+
+Run "moodle-skill login" first. Everything else is read-only.
+USAGE
+        ;;
+    *)
+        exec python3 scripts/moodle_query.py "$@"
+        ;;
+esac
