@@ -36,6 +36,29 @@ domain=moodle25.technion.ac.il
 
 ## Get Your Moodle Token
 
+### Easy way (recommended)
+
+Run the helper and follow the prompts. It grabs the token, normalises it, and
+writes `config.ini` for you (then checks it against Moodle):
+
+```bash
+python3 scripts/get_token.py
+```
+
+It first tries a one-step username/password login; on SSO sites (like the
+Technion Moodle) that won't work, so it automatically falls back to asking you
+to open one link and paste the redirect. You can force a method with
+`--method login` or `--method paste`, or pass what you copied directly:
+
+```bash
+python3 scripts/get_token.py --token 'moodlemobile://token=...'
+```
+
+The script accepts the full `moodlemobile://token=...` URL, the bare `token=`
+value, or an already-decoded token — it figures out the rest.
+
+### Manual way
+
 1. Open this link in your browser:
 
 ```text
