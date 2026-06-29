@@ -252,6 +252,27 @@ def method_browser(domain: str, args: argparse.Namespace) -> str:
     raise RuntimeError("browser login did not return a token.")
 
 
+def check_connection(config_path: Path, domain: str) -> int:
+    """Report whether the saved token works. 0 = connected, 1 = not.
+
+    Used by `moodle-skill status` so a tool/assistant can tell, before running
+    a query, whether it needs to run `moodle-skill login` first.
+    """
+    from moodle_cli import load_config
+
+    token = load_config(config_path).token
+    if not token:
+        print("Not connected: no token yet. Run: moodle-skill login")
+        return 1
+    try:
+        info = verify_token(domain, token)
+    except (RuntimeError, requests.RequestException) as exc:
+        print(f"Not connected: token rejected ({exc}). Run: moodle-skill login")
+        return 1
+    print(f"Connected as {info.get('fullname', '?')} on {info.get('sitename', domain)}.")
+    return 0
+
+
 def obtain_token(domain: str, args: argparse.Namespace) -> str:
     if args.token:  # user already has a token/URL — just save it
         return normalise_token(args.token)
@@ -281,9 +302,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=float, default=240.0,
                         help="Seconds to wait for browser login (default 240).")
     parser.add_argument("--no-verify", action="store_true", help="Skip the API check.")
+    parser.add_argument("--check", action="store_true",
+                        help="Only report whether the saved token works; don't log in.")
     args = parser.parse_args(argv)
 
     domain = read_domain(args.config)
+
+    if args.check:
+        return check_connection(args.config, domain)
+
     print(f"Moodle: {domain}\n")
 
     try:

@@ -40,11 +40,17 @@ case "$cmd" in
         shift
         exec python3 scripts/get_token.py "$@"
         ;;
+    status)
+        # Is a working token set up? exit 0 = yes, 1 = no (run "moodle-skill login").
+        shift
+        exec python3 scripts/get_token.py --check "$@"
+        ;;
     ""|-h|--help|help)
         cat <<'USAGE'
 moodle-skill — talk to Moodle from the command line
 
   moodle-skill login            Get/refresh your Moodle token (writes config.ini)
+  moodle-skill status           Check if a working token is set up (exit 0/1)
   moodle-skill courses          List your courses (+ their IDs)
   moodle-skill assignments      Show assignment deadlines
   moodle-skill init             Verify the connection
