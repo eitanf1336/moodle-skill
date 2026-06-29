@@ -181,7 +181,7 @@ def prompt_password(prompt: str = "Moodle password: ") -> str:
         termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
         sys.stdout.write("\n")
         sys.stdout.flush()
-    return "".join(chars)
+    return b"".join(chars).decode("utf-8", "ignore")
 
 
 def method_login(domain: str, args: argparse.Namespace) -> str:
