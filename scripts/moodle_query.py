@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import json
 import mimetypes
+import shutil
 import subprocess
 import sys
 import os
@@ -303,7 +304,12 @@ def main() -> int:
 
     env = os.environ.copy()
     env.setdefault("UV_CACHE_DIR", "/tmp/uv-cache")
-    command = ["uv", "run", "python", str(CLI), *sys.argv[1:]]
+    if shutil.which("uv"):
+        command = ["uv", "run", "python", str(CLI), *sys.argv[1:]]
+    else:
+        # No uv available: run the CLI with the current interpreter. This works
+        # as long as its deps (requests) are importable in this environment.
+        command = [sys.executable, str(CLI), *sys.argv[1:]]
     completed = subprocess.run(command, cwd=PROJECT_DIR, env=env)
     return completed.returncode
 
