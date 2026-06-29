@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 """Get a Moodle web-service token and save it to config.ini.
 
-Default: you type your Moodle username + password, this sends them to
-<domain>/login/token.php, gets the token back, verifies it, and writes
-config.ini. That's it. (Confirmed working on the Technion Moodle.)
+Default (browser): opens a Chrome window, you log in normally — university SSO
+included — and the token is captured from Moodle's post-login redirect, then
+verified and written to config.ini. The window closes itself. Nothing to copy.
 
-If your site refuses password login (some pure-SSO setups do), use
---method paste: it prints a browser link, you copy the token it shows you,
-and paste it here.
+Other methods:
+    --method login   type a Moodle username + password (only works where the
+                     site issues tokens from a password, i.e. not pure SSO)
+    --method paste   open a page, copy the token, paste it here
+    --token VALUE    save a token you already have
 
 Examples:
-    python3 scripts/get_token.py                       # ask username + password
-    python3 scripts/get_token.py --username you         # ask only for password
-    python3 scripts/get_token.py --method paste         # browser/copy-paste path
-    python3 scripts/get_token.py --token 'PASTED_TOKEN' # save a token you already have
+    python3 scripts/get_token.py                        # open Chrome and log in
+    python3 scripts/get_token.py --method login          # username + password
+    python3 scripts/get_token.py --token 'PASTED_TOKEN'  # save a known token
 """
 
 from __future__ import annotations
@@ -23,6 +24,8 @@ import configparser
 import getpass
 import json
 import os
+import shutil
+import subprocess
 import sys
 import urllib.parse
 from pathlib import Path
@@ -217,18 +220,47 @@ def method_paste(domain: str, args: argparse.Namespace) -> str:
     return normalise_token(pasted)
 
 
+def _can_import(module: str) -> bool:
+    import importlib.util
+
+    return importlib.util.find_spec(module) is not None
+
+
+def method_browser(domain: str, args: argparse.Namespace) -> str:
+    """Open Chrome, let the user log in, and capture the token from the redirect.
+
+    Playwright isn't in system Python, so we run the capture script through uv
+    (which pulls Playwright on demand and drives the installed Chrome).
+    """
+    here = Path(__file__).resolve().parent
+    script = here / "browser_login.py"
+    if _can_import("playwright"):
+        runner = [sys.executable]
+    elif shutil.which("uv"):
+        runner = ["uv", "run", "--with", "playwright", "--with", "requests", "python3"]
+    else:
+        raise LoginUnavailable(
+            "browser login needs Playwright. Install uv (https://astral.sh/uv) "
+            "or run with --method login / --method paste."
+        )
+    cmd = [*runner, str(script), "--domain", domain, "--timeout", str(args.timeout)]
+    # Let the child's stderr (instructions) reach the user; capture only stdout.
+    proc = subprocess.run(cmd, cwd=here, stdout=subprocess.PIPE, text=True)
+    for line in proc.stdout.splitlines():
+        if line.startswith("TOKEN="):
+            return line[len("TOKEN="):].strip()
+    raise RuntimeError("browser login did not return a token.")
+
+
 def obtain_token(domain: str, args: argparse.Namespace) -> str:
     if args.token:  # user already has a token/URL — just save it
         return normalise_token(args.token)
+    if args.method == "browser":
+        return method_browser(domain, args)
     if args.method == "paste":
         return method_paste(domain, args)
-    # Default: username + password.
-    try:
-        return method_login(domain, args)
-    except LoginUnavailable as exc:
-        print(f"\nThis Moodle won't issue a token from a password ({exc}).")
-        print("Switching to the browser method instead.")
-        return method_paste(domain, args)
+    # method == "login": username + password
+    return method_login(domain, args)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -238,13 +270,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", type=Path, default=Path("config.ini"))
     parser.add_argument(
         "--method",
-        choices=["login", "paste"],
-        default="login",
-        help="login = username/password (default). paste = browser/copy-paste.",
+        choices=["browser", "login", "paste"],
+        default="browser",
+        help="browser = open Chrome, log in, auto-capture (default). "
+        "login = username/password. paste = copy a token in by hand.",
     )
-    parser.add_argument("--username", help="Moodle username (skips the prompt).")
-    parser.add_argument("--password", help="Moodle password (insecure on CLI; skips prompt).")
+    parser.add_argument("--username", help="Moodle username (login method).")
+    parser.add_argument("--password", help="Moodle password (login method; insecure on CLI).")
     parser.add_argument("--token", help="Save a token you already have, no prompts.")
+    parser.add_argument("--timeout", type=float, default=240.0,
+                        help="Seconds to wait for browser login (default 240).")
     parser.add_argument("--no-verify", action="store_true", help="Skip the API check.")
     args = parser.parse_args(argv)
 

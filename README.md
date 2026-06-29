@@ -38,33 +38,31 @@ domain=moodle25.technion.ac.il
 
 ### Easy way (recommended)
 
-Just run this and type your normal Moodle username and password:
-
 ```bash
 moodle-skill login
 ```
 
-(or `python3 scripts/get_token.py` if `bin/` isn't on your `PATH`).
+This opens a Chrome window. Log in to Moodle the way you always do — including
+university SSO. The tool captures your token from Moodle's post-login redirect,
+verifies it, writes `config.ini`, and closes the window. You don't copy or
+paste anything. Then run `moodle-skill courses`.
 
-It sends them to Moodle, gets your token, checks it, and writes `config.ini`
-for you. The password is hidden as you type (shown as `*`). Nothing else to do
-— then run `moodle-skill courses`.
+Requirements: `google-chrome` installed, and `uv`
+([astral.sh/uv](https://astral.sh/uv)) — used to pull in Playwright on demand
+and drive your existing Chrome (no big browser download). Confirmed on the
+Technion Moodle (`moodle25.technion.ac.il`).
 
-This is confirmed working on the Technion Moodle (`moodle25.technion.ac.il`).
+### Other ways
 
-### If your site refuses password login
-
-Some pure-SSO sites won't hand out a token from a password. In that case the
-tool switches to a browser step automatically, or you can force it:
+If you can't use the browser flow:
 
 ```bash
-moodle-skill login --method paste
+moodle-skill login --method login   # type a Moodle username + password
+                                    # (only works where the site issues a
+                                    #  token from a password, i.e. not pure SSO)
+moodle-skill login --method paste   # open /user/managetoken.php, copy the
+                                    # "Moodle mobile web service" token, paste it
 ```
-
-It tells you to open `https://<your-moodle>/user/managetoken.php`, log in
-normally in the browser, copy the "Moodle mobile web service" token shown
-there, and paste it back. (Don't use the old `moodlemobile://...` app link —
-a browser can't open it.)
 
 ### Already have a token?
 
