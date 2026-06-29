@@ -45,6 +45,14 @@ writes `config.ini` for you (then checks it against Moodle):
 python3 scripts/get_token.py
 ```
 
+If you put `bin/` on your `PATH` (e.g. symlink `bin/moodle-skill` into
+`~/.local/bin`), you can do this from anywhere instead:
+
+```bash
+moodle-skill login        # set up / refresh the token
+moodle-skill courses      # then use any read-only command
+```
+
 It first tries a one-step username/password login; on SSO sites (like the
 Technion Moodle) that won't work, so it automatically falls back to asking you
 to open one link and paste the redirect. You can force a method with
